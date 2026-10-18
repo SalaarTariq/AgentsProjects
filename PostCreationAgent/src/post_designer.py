@@ -185,31 +185,53 @@ class PostDesigner:
         font_bold = _load_font(_BOLD_CANDIDATES, font_size)
         font_light = _load_font(_LIGHT_CANDIDATES, tagline_size)
 
-        main_block_height = len(lines) * line_spacing - (line_spacing - font_size)
+        # Centre on the ink, not on the nominal font size. textbbox is measured
+        # from the draw origin and its top edge starts at the ascender gap, so a
+        # 70px font paints roughly 52px of ink sitting ~18px below the origin.
+        # Sizing the block as font_size and placing it at the origin therefore
+        # pushed every post's text that far down the canvas.
+        first_ink = draw.textbbox((0, 0), lines[0], font=font_bold)
+        last_ink = draw.textbbox((0, 0), lines[-1], font=font_bold)
+        ink_top = first_ink[1]      # origin -> first line's highest ink
+        ink_bottom = last_ink[3]    # last line's origin -> its lowest ink
+
+        main_block_height = (len(lines) - 1) * line_spacing + (ink_bottom - ink_top)
 
         has_tagline = tagline is not None and tagline.strip()
         divider_gap = 45
         divider_height = 1
         tagline_gap = 20
 
+        tagline_ink = (
+            draw.textbbox((0, 0), tagline, font=font_light) if has_tagline else None
+        )
+
         if has_tagline:
-            total_height = main_block_height + divider_gap + divider_height + tagline_gap + tagline_size
+            tagline_ink_height = tagline_ink[3] - tagline_ink[1]
+            total_height = (
+                main_block_height + divider_gap + divider_height
+                + tagline_gap + tagline_ink_height
+            )
         else:
             total_height = main_block_height
 
-        start_y = (self.height - total_height) // 2
+        # start_y is a draw origin, so back the ink offset out of it: the ink
+        # lands where the centred block wants it, while every line keeps the
+        # same origin and so stays on a common baseline grid.
+        start_y = (self.height - total_height) // 2 - ink_top
 
         y = start_y
         for i, line in enumerate(lines):
             bbox = draw.textbbox((0, 0), line, font=font_bold)
             tw = bbox[2] - bbox[0]
-            x = (self.width - tw) // 2
+            # bbox[0] can be negative — ink may start left of the origin.
+            x = (self.width - tw) // 2 - bbox[0]
             color = self.colors["accent"] if i == highlight_line else self.colors["text"]
             draw.text((x, y), line, fill=color, font=font_bold)
             y += line_spacing
 
         if has_tagline:
-            divider_y = start_y + (len(lines) - 1) * line_spacing + font_size + divider_gap
+            divider_y = start_y + (len(lines) - 1) * line_spacing + ink_bottom + divider_gap
             divider_w = 60
             divider_x1 = (self.width - divider_w) // 2
             divider_x2 = divider_x1 + divider_w
@@ -219,10 +241,11 @@ class PostDesigner:
                 width=1,
             )
 
-            tagline_y = divider_y + tagline_gap
-            bbox = draw.textbbox((0, 0), tagline, font=font_light)
-            tw = bbox[2] - bbox[0]
-            tx = (self.width - tw) // 2
+            tw = tagline_ink[2] - tagline_ink[0]
+            tx = (self.width - tw) // 2 - tagline_ink[0]
+            # Same correction vertically: place the ink below the divider, not
+            # the origin, or the gap reads larger than the 20px asked for.
+            tagline_y = divider_y + tagline_gap - tagline_ink[1]
             draw.text((tx, tagline_y), tagline, fill=self.colors["accent"], font=font_light)
 
         config.OUTPUT_DIR.mkdir(exist_ok=True)
