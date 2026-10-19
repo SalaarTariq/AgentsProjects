@@ -59,13 +59,36 @@ function escapeHtml(s) {
 }
 
 // Replace inline [1], [2,3] markers with clickable chips that scroll to sources.
-function linkifyCitations(html, msgEl) {
-  return html.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, nums) => {
-    const parts = nums.split(/\s*,\s*/);
-    return parts
-      .map((n) => `<a class="cite" data-n="${n}" href="#src-${msgEl.dataset.mid}-${n}">[${n}]</a>`)
-      .join("");
-  });
+//
+// Only markers backed by a passage become links. The model sometimes numbers
+// past the passages it was actually given, and a chip pointing at an anchor
+// that was never rendered looks like a citation while leading nowhere — the
+// one failure this app can least afford. Out-of-range markers are left as the
+// plain text the model wrote.
+//
+// Code spans and fenced blocks are skipped entirely: Drafting mode is asked
+// for "a clean fenced code block", and bracketed numbers in a draft clause
+// ("the Indemnitee[1]") are the document's own text, not references to the
+// record.
+const CODE_SEGMENT_RE = /(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/i;
+
+function linkifyCitations(html, msgEl, sourceCount) {
+  const limit = Number.isInteger(sourceCount) ? sourceCount : Infinity;
+
+  // Split on code regions so the replace below never reaches inside one.
+  return html
+    .split(new RegExp(CODE_SEGMENT_RE.source, "gi"))
+    .map((segment) => {
+      if (CODE_SEGMENT_RE.test(segment)) return segment;
+      return segment.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (whole, nums) => {
+        const parts = nums.split(/\s*,\s*/);
+        if (!parts.every((n) => Number(n) >= 1 && Number(n) <= limit)) return whole;
+        return parts
+          .map((n) => `<a class="cite" data-n="${n}" href="#src-${msgEl.dataset.mid}-${n}">[${n}]</a>`)
+          .join("");
+      });
+    })
+    .join("");
 }
 
 function renderMarkdown(text) {
@@ -400,7 +423,7 @@ form.addEventListener("submit", async (e) => {
 
   function paintAnswer() {
     renderHandle = null;
-    body.innerHTML = linkifyCitations(renderMarkdown(buffer), aiMsg);
+    body.innerHTML = linkifyCitations(renderMarkdown(buffer), aiMsg, pendingSources.length);
     chat.scrollTop = chat.scrollHeight;
   }
 
@@ -452,7 +475,8 @@ form.addEventListener("submit", async (e) => {
     cancelAnswerPaint();
     if (err.name === "AbortError") {
       // User pressed Stop — keep partial answer, append a marker.
-      body.innerHTML = linkifyCitations(renderMarkdown(buffer), aiMsg) +
+      body.innerHTML =
+        linkifyCitations(renderMarkdown(buffer), aiMsg, pendingSources.length) +
         `<div class="stopped-note">— stopped</div>`;
     } else {
       body.innerHTML = `<span style="color: var(--error)">${escapeHtml(err.message)}</span>`;
